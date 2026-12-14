@@ -1,0 +1,941 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Saudi Invoice API",
+    "version": "1.0.0",
+    "description": "REST API for Saudi simplified tax invoices: VAT totals, ZATCA (Fatoora) QR codes, amounts in Arabic words, and IBAN, national ID, VAT and mobile number validation. Node.js, zero dependencies.",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:3000",
+      "description": "Local (npm start)"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Invoices",
+      "description": "Create, list and read invoices with VAT and a ZATCA QR code."
+    },
+    {
+      "name": "ZATCA QR",
+      "description": "Build and read the TLV + Base64 QR payload."
+    },
+    {
+      "name": "Validation",
+      "description": "Saudi IBAN (with bank), national ID / Iqama, VAT number, mobile."
+    },
+    {
+      "name": "Tafqeet",
+      "description": "Amounts in Arabic and English words."
+    },
+    {
+      "name": "System"
+    }
+  ],
+  "security": [
+    {
+      "ApiKey": []
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Health check",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Server is up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "status": "ok",
+                  "version": "1.0.0"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/invoices/calculate": {
+      "post": {
+        "tags": [
+          "Invoices"
+        ],
+        "summary": "Calculate totals without saving",
+        "description": "VAT is worked out per line and rounded to 2 decimals, then summed. Set pricesIncludeVat when unit prices already include VAT.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalculateRequest"
+              },
+              "example": {
+                "lines": [
+                  {
+                    "name": "Website design",
+                    "quantity": 1,
+                    "unitPrice": 2500
+                  },
+                  {
+                    "name": "Annual hosting",
+                    "quantity": 1,
+                    "unitPrice": 600,
+                    "discount": 100
+                  }
+                ],
+                "pricesIncludeVat": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Totals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Totals"
+                },
+                "example": {
+                  "lines": [
+                    {
+                      "name": "Website design",
+                      "quantity": 1,
+                      "unitPrice": 2500,
+                      "discount": 0,
+                      "vatRate": 0.15,
+                      "net": 2500,
+                      "vat": 375,
+                      "total": 2875
+                    },
+                    {
+                      "name": "Annual hosting",
+                      "quantity": 1,
+                      "unitPrice": 600,
+                      "discount": 100,
+                      "vatRate": 0.15,
+                      "net": 500,
+                      "vat": 75,
+                      "total": 575
+                    }
+                  ],
+                  "subtotal": 3100,
+                  "discount": 100,
+                  "taxable": 3000,
+                  "vatTotal": 450,
+                  "total": 3450,
+                  "currency": "SAR",
+                  "amountInWords": {
+                    "ar": "فقط ثلاثة آلاف وأربعمائة وخمسون ريالاً سعودياً لا غير",
+                    "en": "Three thousand four hundred fifty Saudi Riyals only"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input, with a details list of fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/invoices": {
+      "post": {
+        "tags": [
+          "Invoices"
+        ],
+        "summary": "Create an invoice",
+        "description": "Validates the seller VAT number, calculates totals, numbers the invoice (INV-000001, ...) and builds the ZATCA QR payload.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceRequest"
+              },
+              "example": {
+                "seller": {
+                  "name": "Sample Trading Est.",
+                  "vatNumber": "310122393500003",
+                  "crNumber": "4030000000",
+                  "address": "Jeddah"
+                },
+                "buyer": {
+                  "name": "Customer Co."
+                },
+                "issuedAt": "2026-12-14T10:30:00+03:00",
+                "lines": [
+                  {
+                    "name": "Website design",
+                    "quantity": 1,
+                    "unitPrice": 2500
+                  },
+                  {
+                    "name": "Annual hosting",
+                    "quantity": 1,
+                    "unitPrice": 600,
+                    "discount": 100
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Invoices"
+        ],
+        "summary": "List invoices (newest first)",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search invoice number, seller or buyer name",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of invoices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Invoice"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/invoices/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Invoice id (UUID) or number (INV-000001)",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Invoices"
+        ],
+        "summary": "Get one invoice",
+        "responses": {
+          "200": {
+            "description": "The invoice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Invoices"
+        ],
+        "summary": "Delete an invoice",
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/invoices/{id}/qr.svg": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Invoices"
+        ],
+        "summary": "Invoice QR code as SVG",
+        "responses": {
+          "200": {
+            "description": "SVG image",
+            "content": {
+              "image/svg+xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/zatca/qr": {
+      "post": {
+        "tags": [
+          "ZATCA QR"
+        ],
+        "summary": "Build a ZATCA QR payload",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "description": "svg returns the QR image instead of JSON",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json",
+                "svg"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QrFields"
+              },
+              "example": {
+                "sellerName": "Bobs Records",
+                "vatNumber": "310122393500003",
+                "timestamp": "2022-04-25T15:30:00Z",
+                "total": 1000,
+                "vatTotal": 150
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Base64 payload (or SVG with ?format=svg)",
+            "content": {
+              "application/json": {
+                "example": {
+                  "base64": "AQxCb2JzIFJlY29yZHMCDzMxMDEyMjM5MzUwMDAwMwMUMjAyMi0wNC0yNVQxNTozMDowMFoEBzEwMDAuMDAFBjE1MC4wMA==",
+                  "fields": {
+                    "extra": {},
+                    "sellerName": "Bobs Records",
+                    "vatNumber": "310122393500003",
+                    "timestamp": "2022-04-25T15:30:00Z",
+                    "total": "1000.00",
+                    "vatTotal": "150.00"
+                  }
+                }
+              },
+              "image/svg+xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/zatca/qr/decode": {
+      "post": {
+        "tags": [
+          "ZATCA QR"
+        ],
+        "summary": "Read and check a ZATCA QR payload",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "base64"
+                ],
+                "properties": {
+                  "base64": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "base64": "AQxCb2JzIFJlY29yZHMCDzMxMDEyMjM5MzUwMDAwMwMUMjAyMi0wNC0yNVQxNTozMDowMFoEBzEwMDAuMDAFBjE1MC4wMA=="
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Fields and any issues",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "fields": {
+                    "extra": {},
+                    "sellerName": "Bobs Records",
+                    "vatNumber": "310122393500003",
+                    "timestamp": "2022-04-25T15:30:00Z",
+                    "total": "1000.00",
+                    "vatTotal": "150.00"
+                  },
+                  "issues": [
+                    {
+                      "level": "warning",
+                      "code": "VAT_NOT_STANDARD_RATE",
+                      "message": "VAT is not 15% of the total; check for exempt or zero-rated items."
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a ZATCA payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/validate/{kind}/{value}": {
+      "get": {
+        "tags": [
+          "Validation"
+        ],
+        "summary": "Validate a Saudi number",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "iban",
+                "national-id",
+                "vat",
+                "mobile"
+              ]
+            }
+          },
+          {
+            "name": "value",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "SA0380000000608010167519"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Result (valid or not)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "valid": true,
+                  "iban": "SA0380000000608010167519",
+                  "formatted": "SA03 8000 0000 6080 1016 7519",
+                  "bankCode": "80",
+                  "bank": {
+                    "en": "Al Rajhi Bank",
+                    "ar": "مصرف الراجحي"
+                  },
+                  "account": "000000608010167519"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown kind",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tafqeet": {
+      "get": {
+        "tags": [
+          "Tafqeet"
+        ],
+        "summary": "Amount in Arabic and English words",
+        "parameters": [
+          {
+            "name": "amount",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "1235.50"
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "default": "SAR",
+              "enum": [
+                "SAR",
+                "USD",
+                "EUR",
+                "AED",
+                "QAR",
+                "KWD",
+                "BHD",
+                "OMR",
+                "EGP",
+                "YER",
+                "JOD"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Words",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "amount": "1235.50",
+                  "currency": "SAR",
+                  "ar": "فقط ألف ومائتان وخمسة وثلاثون ريالاً سعودياً وخمسون هللة لا غير",
+                  "en": "One thousand two hundred thirty-five Saudi Riyals and fifty Halalas only"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Bad amount or currency",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-api-key",
+        "description": "Required on /v1 routes when the server runs with API_KEY set."
+      }
+    },
+    "schemas": {
+      "Line": {
+        "type": "object",
+        "required": [
+          "name",
+          "quantity",
+          "unitPrice"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "quantity": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "unitPrice": {
+            "type": "number",
+            "minimum": 0
+          },
+          "discount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Amount off this line"
+          },
+          "vatRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.15
+          }
+        }
+      },
+      "CalculateRequest": {
+        "type": "object",
+        "required": [
+          "lines"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Line"
+            },
+            "minItems": 1,
+            "maxItems": 500
+          },
+          "pricesIncludeVat": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "InvoiceRequest": {
+        "type": "object",
+        "required": [
+          "seller",
+          "lines"
+        ],
+        "properties": {
+          "seller": {
+            "type": "object",
+            "required": [
+              "name",
+              "vatNumber"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "vatNumber": {
+                "type": "string",
+                "pattern": "^3\\d{13}3$"
+              },
+              "crNumber": {
+                "type": "string"
+              },
+              "address": {
+                "type": "string"
+              }
+            }
+          },
+          "buyer": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "vatNumber": {
+                "type": "string",
+                "pattern": "^3\\d{13}3$"
+              }
+            }
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Defaults to now"
+          },
+          "pricesIncludeVat": {
+            "type": "boolean",
+            "default": false
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Line"
+            },
+            "minItems": 1,
+            "maxItems": 500
+          }
+        }
+      },
+      "Totals": {
+        "type": "object",
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "subtotal": {
+            "type": "number"
+          },
+          "discount": {
+            "type": "number"
+          },
+          "taxable": {
+            "type": "number"
+          },
+          "vatTotal": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string",
+            "const": "SAR"
+          },
+          "amountInWords": {
+            "type": "object",
+            "properties": {
+              "ar": {
+                "type": "string"
+              },
+              "en": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "Invoice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": "string",
+            "example": "INV-000001"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "type": {
+            "type": "string",
+            "const": "simplified"
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "seller": {
+            "type": "object"
+          },
+          "buyer": {
+            "type": "object"
+          },
+          "pricesIncludeVat": {
+            "type": "boolean"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/Totals"
+          },
+          "zatcaQr": {
+            "type": "string",
+            "description": "Base64 TLV payload to print as a QR code"
+          }
+        }
+      },
+      "QrFields": {
+        "type": "object",
+        "required": [
+          "sellerName",
+          "vatNumber",
+          "total",
+          "vatTotal"
+        ],
+        "properties": {
+          "sellerName": {
+            "type": "string"
+          },
+          "vatNumber": {
+            "type": "string",
+            "pattern": "^3\\d{13}3$"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Defaults to now"
+          },
+          "total": {
+            "type": "number",
+            "description": "Invoice total including VAT"
+          },
+          "vatTotal": {
+            "type": "number"
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "example": "VALIDATION_FAILED"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

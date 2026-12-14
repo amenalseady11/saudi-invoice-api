@@ -1,0 +1,17 @@
+{
+  "name": "saudi-invoice-api",
+  "version": "1.0.0",
+  "description": "REST API for Saudi simplified tax invoices: VAT totals, ZATCA QR codes, amounts in Arabic words, and IBAN / ID / VAT validation. Node.js, zero dependencies.",
+  "main": "src/app.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test"
+  },
+  "keywords": ["saudi", "zatca", "fatoora", "invoice", "vat", "api", "rest", "openapi", "iban", "tafqeet"],
+  "author": "Ameen Naji (https://github.com/amenalseady11)",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/amenalseady11/saudi-invoice-api.git" },
+  "homepage": "https://amenalseady11.github.io/saudi-invoice-api/",
+  "engines": { "node": ">=20" }
+}
